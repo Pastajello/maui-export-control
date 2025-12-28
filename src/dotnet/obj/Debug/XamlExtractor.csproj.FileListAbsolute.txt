@@ -1,0 +1,15 @@
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/dll/XamlExtractor
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/dll/XamlExtractor.deps.json
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/dll/XamlExtractor.runtimeconfig.json
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/dll/XamlExtractor.dll
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/dll/XamlExtractor.pdb
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/obj/Debug/XamlExtractor.GeneratedMSBuildEditorConfig.editorconfig
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/obj/Debug/XamlExtractor.AssemblyInfoInputs.cache
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/obj/Debug/XamlExtractor.AssemblyInfo.cs
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/obj/Debug/XamlExtractor.csproj.CoreCompileInputs.cache
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/obj/Debug/XamlExtractor.sourcelink.json
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/obj/Debug/XamlExtractor.dll
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/obj/Debug/refint/XamlExtractor.dll
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/obj/Debug/XamlExtractor.pdb
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/obj/Debug/XamlExtractor.genruntimeconfig.cache
+/Users/mer/Projects/vs/maui-export-control/src/dotnet/obj/Debug/ref/XamlExtractor.dll

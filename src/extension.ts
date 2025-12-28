@@ -1,236 +1,205 @@
 import * as vscode from 'vscode';
+import { spawn } from 'child_process';
+import * as path from 'path';
 
 export function activate(context: vscode.ExtensionContext) {
 
-    const provider: vscode.CodeActionProvider = {
-        provideCodeActions(document, range) {
+	const provider: vscode.CodeActionProvider = {
+		provideCodeActions(document, range) {
 
-            const line = document.lineAt(range.start.line);
-            const text = line.text;
-            const cursorChar = range.start.character;
+			const line = document.lineAt(range.start.line);
+			const text = line.text;
+			const cursorChar = range.start.character;
 
-            const tagMatch = text.match(/^\s*<([A-Za-z0-9:.]+)/);
-            if (!tagMatch) {
-                return;
-            }
+			const tagMatch = text.match(/^\s*<([A-Za-z0-9:.]+)/);
+			if (!tagMatch) {
+				return;
+			}
 
-            const tagStart = text.indexOf('<');
-            const tagNameStart = tagStart + 1;
-            const tagNameEnd = tagNameStart + tagMatch[1].length;
+			const tagStart = text.indexOf('<');
+			const tagNameStart = tagStart + 1;
+			const tagNameEnd = tagNameStart + tagMatch[1].length;
 
-            if (cursorChar > tagNameEnd) {
-                return;
-            }
+			if (cursorChar > tagNameEnd) {
+				return;
+			}
 
-            const controlName = tagMatch[1];
+			const controlName = tagMatch[1];
 
-            const action = new vscode.CodeAction(
-                'Export to Control',
-                vscode.CodeActionKind.RefactorExtract
-            );
+			const action = new vscode.CodeAction(
+				'Export to Control',
+				vscode.CodeActionKind.RefactorExtract
+			);
 
-            action.command = {
-                command: 'xaml-export-action',
-                title: 'Export to Control',
-                arguments: [document.uri, controlName]
-            };
+			action.command = {
+				command: 'xaml-export-action',
+				title: 'Export to Control',
+				arguments: [document.uri, controlName]
+			};
 
-            return [action];
-        }
-    };
+			return [action];
+		}
+	};
 
-    context.subscriptions.push(
-        vscode.languages.registerCodeActionsProvider('xaml', provider)
-    );
+	context.subscriptions.push(
+		vscode.languages.registerCodeActionsProvider('xaml', provider)
+	);
 
-    context.subscriptions.push(
-        vscode.commands.registerCommand(
-            'xaml-export-action',
-            async (uri: vscode.Uri, controlName: string) => {
+	context.subscriptions.push(
+		vscode.commands.registerCommand(
+			'xaml-export-action',
+			async (uri: vscode.Uri, controlName: string) => {
 
-                const document = await vscode.workspace.openTextDocument(uri);
-                const editor = await vscode.window.showTextDocument(document);
+				const editor = vscode.window.activeTextEditor;
+				if (!editor) {
+					return;
+				}
 
-                const startLine = editor.selection.active.line;
+				const startLine = editor.selection.active.line;
 
-                const range = findControlRange(document, startLine, controlName);
-                if (!range) {
-                    vscode.window.showErrorMessage(
-                        `Nie znaleziono końca kontrolki ${controlName}`
-                    );
-                    return;
-                }
+				try {
+					const result = await runDotnetExtractor(
+						context,
+						{
+							filePath: uri.fsPath,
+							startLine,
+							controlName
+						}
+					);
 
-                const extractedXaml = document.getText(range);
+					const document = await vscode.workspace.openTextDocument(uri);
 
-                const currentDir = vscode.Uri.joinPath(uri, '..');
+					const startPos = document.positionAt(result.startOffset);
+					const endPos = document.positionAt(result.endOffset);
+					const range = new vscode.Range(startPos, endPos);
 
-                const target = await vscode.window.showSaveDialog({
-                    defaultUri: vscode.Uri.joinPath(
-                        currentDir,
-                        `${controlName}.xaml`
-                    ),
-                    filters: { 'XAML': ['xaml'] }
-                });
+					const currentDir = vscode.Uri.joinPath(uri, '..');
 
-                if (!target) {
-                    return;
-                }
+					const target = await vscode.window.showSaveDialog({
+						defaultUri: vscode.Uri.joinPath(
+							currentDir,
+							`${controlName}.xaml`
+						),
+						filters: { 'XAML': ['xaml'] }
+					});
 
-                const className = target.fsPath
-                    .split(/[\\/]/)
-                    .pop()!
-                    .replace('.xaml', '');
+					if (!target) {
+						return;
+					}
 
-                /* === tworzenie nowych plików === */
+					const className = path
+						.basename(target.fsPath)
+						.replace('.xaml', '');
 
-                await vscode.workspace.fs.writeFile(
-                    target,
-                    Buffer.from(
-                        generateContentViewXaml(className, extractedXaml),
-                        'utf8'
-                    )
-                );
+					/* === zapis nowych plików === */
 
-                await vscode.workspace.fs.writeFile(
-                    vscode.Uri.file(target.fsPath + '.cs'),
-                    Buffer.from(generateCodeBehind(className), 'utf8')
-                );
+					await vscode.workspace.fs.writeFile(
+						target,
+						Buffer.from(
+							result.generatedXaml,
+							'utf8'
+						)
+					);
 
-                /* === podmiana w oryginalnym XAML === */
+					await vscode.workspace.fs.writeFile(
+						vscode.Uri.file(target.fsPath + '.cs'),
+						Buffer.from(
+							result.generatedCodeBehind,
+							'utf8'
+						)
+					);
 
-                const replacement = `<local:${className} />`;
+					/* === podmiana w oryginalnym pliku === */
 
-                const edit = new vscode.WorkspaceEdit();
-                edit.replace(uri, range, replacement);
+					const edit = new vscode.WorkspaceEdit();
+					edit.replace(uri, range, result.replacement);
 
-                ensureLocalXmlns(document, edit);
+					ensureLocalXmlns(document, edit);
 
-                await vscode.workspace.applyEdit(edit);
+					await vscode.workspace.applyEdit(edit);
 
-                vscode.window.showInformationMessage(
-                    `Wyodrębniono ${className}`
-                );
-            }
-        )
-    );
+					vscode.window.showInformationMessage(
+						`Wyodrębniono ${className}`
+					);
+
+				} catch (err: any) {
+					vscode.window.showErrorMessage(
+						err?.message ?? 'Błąd uruchamiania ekstraktora'
+					);
+				}
+			}
+		)
+	);
 }
 
-function findControlRange(
-    document: vscode.TextDocument,
-    startLine: number,
-    controlName: string
-): vscode.Range | null {
+async function runDotnetExtractor(
+	context: vscode.ExtensionContext,
+	input: {
+		filePath: string;
+		startLine: number;
+		controlName: string;
+	}
+): Promise<any> {
 
-    const text = document.getText();
+	const dllPath = path.join(
+		context.extensionPath,
+		'src',
+		'dotnet',
+		'dll',
+		'XamlExtractor.dll'
+	);
 
-    const startOffset = document.offsetAt(
-        new vscode.Position(startLine, 0)
-    );
+	return new Promise((resolve, reject) => {
 
-    let depth = 0;
-    let started = false;
+		const proc = spawn(
+			'dotnet',
+			[dllPath],
+			{ stdio: ['pipe', 'pipe', 'pipe'] }
+		);
 
-    let i = startOffset;
+		let stdout = '';
+		let stderr = '';
 
-    while (i < text.length) {
+		proc.stdout.on('data', d => stdout += d.toString());
+		proc.stderr.on('data', d => stderr += d.toString());
 
-        if (text[i] !== '<') {
-            i++;
-            continue;
-        }
+		proc.on('close', code => {
+			if (code !== 0) {
+				reject(new Error(stderr || 'Dotnet extractor failed'));
+				return;
+			}
 
-        if (text.startsWith(`</${controlName}`, i)) {
-            const closeIndex = text.indexOf('>', i);
-            if (closeIndex === -1) {
-                return null;
-            }
-
-            depth--;
-
-            if (started && depth === 0) {
-                const endPos = document.positionAt(closeIndex + 1);
-                return new vscode.Range(
-                    document.positionAt(startOffset),
-                    endPos
-                );
-            }
-
-            i = closeIndex + 1;
-            continue;
-        }
-
-        if (text.startsWith(`<${controlName}`, i)) {
-            const endIndex = text.indexOf('>', i);
-            if (endIndex === -1) {
-                return null;
-            }
-
-            const tagContent = text.substring(i, endIndex + 1);
-
-            const isSelfClosing = tagContent.endsWith('/>');
-
-            if (!isSelfClosing) {
-                depth++;
-                started = true;
-            }
-
-            i = endIndex + 1;
-            continue;
-        }
-
-        i++;
-    }
-
-    return null;
+			try {
+				resolve(JSON.parse(stdout));
+			} catch {
+				reject(new Error('Niepoprawny JSON z C#'));
+			}
+		});
+		var json = JSON.stringify(input);
+		proc.stdin.write(json);
+		proc.stdin.end();
+	});
 }
 
 function ensureLocalXmlns(
-    document: vscode.TextDocument,
-    edit: vscode.WorkspaceEdit
+	document: vscode.TextDocument,
+	edit: vscode.WorkspaceEdit
 ) {
-    const rootLine = document.lineAt(0);
-    if (rootLine.text.includes('xmlns:local=')) {
-        return;
-    }
+	const rootLine = document.lineAt(0);
+	if (rootLine.text.includes('xmlns:local=')) {
+		return;
+	}
 
-    const insertPos = new vscode.Position(
-        0,
-        rootLine.text.length
-    );
+	const insertPos = new vscode.Position(
+		0,
+		rootLine.text.length
+	);
 
-    edit.insert(
-        document.uri,
-        insertPos,
-        `\n    xmlns:local="clr-namespace:YourNamespace"`
-    );
+	edit.insert(
+		document.uri,
+		insertPos,
+		`\n    xmlns:local="clr-namespace:YourNamespace"`
+	);
 }
 
-function generateContentViewXaml(
-    className: string,
-    content: string
-): string {
-    return `<?xml version="1.0" encoding="utf-8" ?>
-<ContentView
-    xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
-    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
-    x:Class="${className}">
-${content}
-</ContentView>
-`;
-}
-
-function generateCodeBehind(className: string): string {
-    return `using Microsoft.Maui.Controls;
-
-public partial class ${className} : ContentView
-{
-    public ${className}()
-    {
-        InitializeComponent();
-    }
-}
-`;
-}
-
-export function deactivate() {}
+export function deactivate() { }
